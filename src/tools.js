@@ -231,7 +231,7 @@ export function registerTools(server, acu, user) {
 
   server.registerTool('delete_case_time', {
     title: 'Delete a time entry',
-    description: 'Remove a time entry (activity) from a case. Only possible while its status is Open (not Completed). If the user\'s Acumatica role may not delete activities, the entry is set to Canceled instead, which keeps it off the time card.',
+    description: 'Remove a time entry (activity) from a case. Only possible while its status is Open (not Completed). If the user\'s Acumatica role may not delete activities, its time is removed instead (00:00, not tracked, so it is off the time card) and a 0-minute note stays on the case.',
     inputSchema: { activity_id: z.string().regex(GUID, "Expected an activity_id like 34120cd4-dcf7-f111-85b9-6045bdaac96c") },
     annotations: { destructiveHint: true },
   }, async ({ activity_id }) => {
@@ -249,11 +249,12 @@ export function registerTools(server, acu, user) {
       throw new Error(`This entry is ${status}, and Acumatica does not allow deleting or changing it. Ask your manager to correct it in Acumatica.`);
     }
     if (/cancel/i.test(status)) return text(`Activity ${activity_id} is already Canceled; it does not count on the time card.`);
-    const saved = await client.put('Activity', { NoteID: { value: activity_id }, Status: { value: 'Canceled' } });
-    const now = String(val(saved.Status) || '');
-    if (!/cancel/i.test(now)) {
-      throw new Error(`Your Acumatica role is not allowed to delete activities, and setting it to Canceled did not take (status is still ${now || status}). Ask an Acumatica admin to remove it.`);
+    // The API has no Cancel action and ignores Status. Turning off time tracking zeroes the time
+    // (Acumatica then closes the activity), which takes it off the time card.
+    const saved = await client.put('Activity', { NoteID: { value: activity_id }, TimeActivity: { TrackTime: { value: false } } }, { $expand: 'TimeActivity' });
+    if (val(saved.TimeActivity?.TrackTime) !== false) {
+      throw new Error('Your Acumatica role is not allowed to delete activities, and the time could not be removed either. Ask an Acumatica admin to remove it.');
     }
-    return text(`Your Acumatica role is not allowed to delete activities, so activity ${activity_id} was set to Canceled instead. Canceled entries do not count on the time card.`);
+    return text(`Your Acumatica role is not allowed to delete activities, so the time was removed instead: activity ${activity_id} now has 00:00 and no tracked time, so it does not count on the time card. The 0-minute note stays on the case.`);
   });
 }
