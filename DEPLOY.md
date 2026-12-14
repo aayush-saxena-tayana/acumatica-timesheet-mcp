@@ -108,6 +108,12 @@ Open these in a browser (the first one can take a few seconds while it wakes up)
    - Advanced settings → **OAuth Client ID** (`…@<tenant>`) and **OAuth Client Secret**
 3. **Connect** → sign in on Acumatica (e.g. **Active Directory**) → **Yes, Allow**.
 
+**ChatGPT (optional, same server):** <https://chatgpt.com/plugins> → **+** → **Add custom MCP server**
+→ Server URL `https://<app-url>/mcp` → Authentication **OAuth** with the same Client ID (`…@<tenant>`)
+and secret, or a separate `ChatGPT Timesheet` Connected Application. Copy the callback URL ChatGPT
+shows (`https://chatgpt.com/connector/oauth/<id>`) into the Connected Application's **Redirect URIs**,
+then **Connect**. Details: [README → Add it in ChatGPT](README.md#4-add-it-in-chatgpt).
+
 ---
 
 ## Updating to a new version

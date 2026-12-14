@@ -1,9 +1,13 @@
 # Acumatica Timesheet MCP
 
-A remote [Model Context Protocol](https://modelcontextprotocol.io) server that lets **Claude log
-time on Acumatica support cases as the signed-in user**. Each person connects once with their
-own Acumatica sign-in, Active Directory included. After that, Claude renews the session
-automatically.
+A remote [Model Context Protocol](https://modelcontextprotocol.io) server that lets **Claude or
+ChatGPT log time on Acumatica support cases as the signed-in user**. Each person connects once
+with their own Acumatica sign-in, Active Directory included. After that, the assistant renews
+the session automatically.
+
+Works with any MCP client that supports remote servers over Streamable HTTP with OAuth 2.0
+(authorization code + PKCE + client ID and secret): **Claude** (custom connectors) and
+**ChatGPT** (custom MCP server / plugins) are covered below.
 
 > "Log 90 minutes on case 000160 for investigating the credit hold, billable."
 > "What time have I logged on case 000117 this week?"
@@ -20,6 +24,8 @@ automatically.
   - [1. Connected Application in Acumatica](#1-connected-application-in-acumatica)
   - [2. Deploy to Azure Container Apps](#2-deploy-to-azure-container-apps)
   - [3. Add the connector in Claude](#3-add-the-connector-in-claude)
+  - [4. Add it in ChatGPT](#4-add-it-in-chatgpt)
+  - [OpenAI API (Responses) and other clients](#openai-api-responses-and-other-clients)
 - [Configuration](#configuration)
 - [Local development](#local-development)
 - [Security](#security)
@@ -92,10 +98,14 @@ An Acumatica administrator opens **Connected Applications (SM303010)** and adds:
 | Flow | **Authorization Code** |
 | Refresh Tokens → Mode | **Sliding Expiration**: sliding lifetime e.g. 30 days; tick **Infinite** absolute lifetime if policy allows |
 | Secrets tab | **Add Shared Secret**, then copy the value (shown only once) |
-| Redirect URIs tab | `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback` |
+| Redirect URIs tab | **Claude:** `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`<br>**ChatGPT:** the callback URL ChatGPT shows for your server, `https://chatgpt.com/connector/oauth/<id>` (see [step 4](#4-add-it-in-chatgpt)) |
 
 Save, then note the **Client ID** and add `@<tenant login name>` to the end, for example
 `XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX@Company`. The login name is on **Tenants (SM203520)**.
+
+**One app or two?** One Connected Application can list both Claude's and ChatGPT's redirect
+URIs. Separate ones (`Claude Timesheet`, `ChatGPT Timesheet`) let you see and revoke each
+assistant's access on its own. Either works with the same server.
 
 ### 2. Deploy to Azure Container Apps
 
@@ -131,6 +141,40 @@ Connectors → Add custom connector*. **Pro / Max:** *Settings → Connectors �
 
 Each user then goes to *Settings → Connectors → Acumatica Timesheet → **Connect***, signs in
 on the Acumatica page (e.g. **Active Directory**), and clicks **Yes, Allow**.
+
+### 4. Add it in ChatGPT
+
+ChatGPT on the web, where custom MCP servers are enabled for your plan or workspace. Workspace
+admins can add it for everyone: *Admin console → Plugins → Add → Create MCP plugin*.
+Individually: <https://chatgpt.com/plugins> → **+** → **Add custom MCP server**.
+
+| Field | Value |
+|---|---|
+| Name | `Acumatica Timesheet` |
+| Connection → Server URL | `https://<fqdn>/mcp` |
+| Authentication | **OAuth**, entering the **client ID** (with `@<tenant>`) and **client secret** from step 1 |
+
+1. ChatGPT shows the **callback / redirect URL** for this server, of the form
+   `https://chatgpt.com/connector/oauth/<id>`. Copy it **exactly**.
+2. An Acumatica admin adds it on SM303010 → **Redirect URIs**, on the same Connected
+   Application or a separate `ChatGPT Timesheet` one.
+3. Accept the risk notice, **Create**, then **Connect** → Acumatica sign-in (**Active Directory**)
+   → **Yes, Allow**.
+
+ChatGPT asks for confirmation before write tools (`log_case_time`, `update_case_time`,
+`complete_case_time`, `delete_case_time`). Read-only tools are marked as such.
+
+Why the per-server callback URL? ChatGPT uses its fixed `…/connector_platform_oauth_redirect`
+only when the authorization server returns an RFC 9207 `iss` parameter. Acumatica's sign-in
+server doesn't, so this server does not advertise
+`authorization_response_iss_parameter_supported`.
+
+### OpenAI API (Responses) and other clients
+
+Any MCP client can call `https://<fqdn>/mcp` with `Authorization: Bearer <Acumatica access token>`.
+With the OpenAI Responses API, pass it as a remote MCP tool (`server_url` = the `/mcp` URL, and
+the user's Acumatica access token as the authorization). Your application then does the OAuth
+flow against this server's `/authorize` and `/token` and stores and refreshes the tokens.
 
 ## Configuration
 
@@ -189,7 +233,7 @@ src/
 
 | Symptom | Cause / fix |
 |---|---|
-| Acumatica sign-in shows an error about `redirect_uri` | Add both Claude callback URLs to the Connected Application |
+| Acumatica sign-in shows an error about `redirect_uri` | Add the assistant's callback URL to the Connected Application: both Claude URLs, or ChatGPT's exact `https://chatgpt.com/connector/oauth/<id>` |
 | `invalid_client` | Client ID is missing `@<tenant>`, or the secret is wrong |
 | `'Project' cannot be empty` | Set `DEFAULT_PROJECT` to your Non-Project Code, or pass `project` |
 | Logged time shows the wrong day or hour in Acumatica | Set the user's time zone on **User Profile (SM203010)** |
