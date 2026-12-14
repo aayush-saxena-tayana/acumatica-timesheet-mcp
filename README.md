@@ -25,6 +25,7 @@ Works with any MCP client that supports remote servers over Streamable HTTP with
   - [2. Deploy to Azure Container Apps](#2-deploy-to-azure-container-apps)
   - [3. Add the connector in Claude](#3-add-the-connector-in-claude)
   - [4. Add it in ChatGPT](#4-add-it-in-chatgpt)
+  - [Several accounts in one connector](#several-accounts-in-one-connector)
   - [More than one person on one Claude or ChatGPT account](#more-than-one-person-on-one-claude-or-chatgpt-account)
   - [OpenAI API (Responses) and other clients](#openai-api-responses-and-other-clients)
 - [Configuration](#configuration)
@@ -40,8 +41,9 @@ Works with any MCP client that supports remote servers over Streamable HTTP with
   time card ownership are exactly as if you had used the Acumatica screens.
 - **Sign in once.** OAuth 2.0 Authorization Code + PKCE through Acumatica's own identity
   server. Claude stores and refreshes the tokens.
-- **Stores nothing.** No database, no passwords, no tokens on the server. Stateless, so it
-  scales to zero.
+- **Stores nothing by default.** No database, no passwords, no tokens on the server. Stateless,
+  so it scales to zero. The optional [extra accounts](#several-accounts-in-one-connector) keep
+  only their refresh tokens, in Azure Key Vault.
 - **Doesn't hold license slots.** Each Acumatica API session is closed after every request.
 - **Time zone aware.** Dates without an offset are read in `DEFAULT_TIMEZONE`, e.g. Asia/Kolkata.
 
@@ -83,6 +85,7 @@ Connected Application's sliding lifetime, reaches its absolute lifetime, access 
 | `update_case_time` | Changes the minutes, summary or date of an **open** entry |
 | `complete_case_time` | Marks an entry Completed (locks it) |
 | `delete_case_time` | Deletes an **open** entry |
+| `add_account` / `list_accounts` / `remove_account` | Extra named accounts in the same connector (optional, see below). All case and time tools then take `account` |
 
 Completed entries are locked by Acumatica: they can't be edited or deleted through the API
 or the UI.
@@ -170,6 +173,32 @@ only when the authorization server returns an RFC 9207 `iss` parameter. Acumatic
 server doesn't, so this server does not advertise
 `authorization_response_iss_parameter_supported`.
 
+### Several accounts in one connector
+
+One connector can hold more Acumatica accounts under names you choose, like several mailboxes in
+one mail app:
+
+- *"Add an Acumatica account called Team-B"*: Claude returns a sign-in link. Open it, sign in as
+  that person (the sign-in page is always shown) and you're done. Links work for 15 minutes.
+- *"Log 2h on case 030774 for Team-B"*: tools take `account: "Team-B"`, and answers start with
+  `[account: Team-B]`. Without an account, the connector's own sign-in is used.
+- *"List my Acumatica accounts"* / *"Remove account Team-B"* (this also ends its sign-in at Acumatica).
+
+Accounts belong to whoever added them: they are stored under a hash of that person's
+Acumatica user ID, so other users of the same server can't see or use them.
+
+**Setup (once):**
+
+1. In the Connected Application, add the redirect URI `https://<fqdn>/accounts/callback`.
+2. Create an Azure Key Vault (Standard, RBAC permission model). Turn on the Container App's
+   system-assigned managed identity and give it **Key Vault Secrets Officer** on the vault.
+3. On the Container App, add the secret `oauth-client-secret` and set
+   `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` (from secret `oauth-client-secret`) and
+   `KEYVAULT_URL=https://<vault>.vault.azure.net`.
+
+Each account is one Key Vault secret. The server reads it when it refreshes that account's
+sign-in, about once an hour while it is used, so the cost is a few cents a month at most.
+
 ### More than one person on one Claude or ChatGPT account
 
 Add the connector once per person, each time with your own label at the end of the URL:
@@ -210,6 +239,10 @@ All settings are environment variables. See [`.env.example`](.env.example).
 | `DEFAULT_PROJECT` | | `X` | Project for non-project time (Acumatica's Non-Project Code) |
 | `DEFAULT_ACTIVITY_TYPE` | | *(Acumatica default)* | Activity type **code** for logged time, e.g. `W` for a type named "Time Sheet". The API uses the code, not the name: see *Activity Types (CR102000)* |
 | `OAUTH_SCOPES` | | `openid api offline_access` | Scopes requested from Acumatica |
+| `OAUTH_CLIENT_ID` | for extra accounts | | Connected Application client ID (`…@<tenant>`) |
+| `OAUTH_CLIENT_SECRET` | for extra accounts | | Its secret. On Azure, reference a Container App secret |
+| `KEYVAULT_URL` | for extra accounts | | `https://<vault>.vault.azure.net`. The app's managed identity needs *Key Vault Secrets Officer* |
+| `ACCOUNT_STORE` | | | `memory` keeps extra accounts in memory: local testing only |
 
 ## Local development
 
@@ -241,9 +274,13 @@ src/
 
 ## Security
 
-- The server holds **no secrets**. The Connected Application's client secret lives in
+- By default the server holds **no secrets**. The Connected Application's client secret lives in
   Claude's connector settings and is sent only during token requests, which are forwarded to
   Acumatica as-is.
+- With extra accounts turned on, the server also has the client secret (as a Container App
+  secret), and keeps each extra account's refresh token in Key Vault. Access goes through the
+  app's managed identity only, with no keys in config. Removing an account revokes its token at
+  Acumatica. Revoke Access on SM303010 cuts it off too.
 - Access tokens are checked with Acumatica (`userinfo`, cached 5 minutes) before any tool
   runs. Invalid or expired tokens get `401 invalid_token`, so Claude refreshes them.
 - All Acumatica permissions apply: users can only see and change what their Acumatica role allows.

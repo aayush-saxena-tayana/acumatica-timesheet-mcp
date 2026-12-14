@@ -23,6 +23,12 @@ export const config = {
   defaultActivityType: env.DEFAULT_ACTIVITY_TYPE || '',
   // Scopes requested from Acumatica. openid lets the server check tokens via userinfo.
   scopes: env.OAUTH_SCOPES || 'openid api offline_access',
+  // Extra named accounts in one connector (optional). The server signs those people in itself,
+  // as the Connected Application, and keeps their refresh tokens in Azure Key Vault.
+  clientId: env.OAUTH_CLIENT_ID || '',
+  clientSecret: env.OAUTH_CLIENT_SECRET || '',
+  keyVaultUrl: (env.KEYVAULT_URL || '').replace(/\/+$/, ''),
+  accountStore: env.ACCOUNT_STORE || '', // "memory" = local testing only
 };
 
 export const acuIdentity = `${config.acumaticaUrl}/identity`;

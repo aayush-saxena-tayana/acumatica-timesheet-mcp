@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { config } from './config.js';
+import { ACCOUNT_NAME } from './accounts.js';
 
 // ---------- helpers ----------
 const val = (f) => (f && typeof f === 'object' && 'value' in f ? f.value : undefined);
@@ -88,26 +90,92 @@ async function notFoundAs(promise, message) {
  * @param {() => import('./acumatica.js').AcumaticaClient} acu  client acting as the signed-in user
  * @param {object|null} user  userinfo claims, when available
  */
-export function registerTools(server, acu, user, profile) {
-  // With a profile label (connector URL /mcp/<label>) every tool says which profile it acts for,
-  // and every answer starts with [label], so two connectors on one account are never mixed up.
-  const register = (name, def, fn) => server.registerTool(name, {
+export function registerTools(server, mainAcu, user, profile, accounts, onClient = () => {}) {
+  // Which Acumatica user a tool call acts as: the connector's own sign-in, or an extra account
+  // the owner added (tools take an optional `account` name). Kept per call, not per server.
+  const als = new AsyncLocalStorage();
+  const acu = () => als.getStore()?.client ?? mainAcu();
+  const ownerSub = user?.sub;
+  const multi = !!accounts?.enabled;
+
+  const accountArg = z.string().optional().describe(
+    'Name of an extra account added with add_account (see list_accounts). Leave empty to act as the connector\'s own sign-in. Use it only when the user names that account.');
+
+  // Every answer starts with [profile] / [account], so it is always clear whose timesheet was used.
+  const register = (name, def, fn, { perAccount = true } = {}) => server.registerTool(name, {
     ...def,
     description: profile ? `${def.description} (Profile "${profile}": acts as the Acumatica user signed in to this connector.)` : def.description,
-  }, async (...args) => {
-    const r = await fn(...args);
-    if (profile && r?.content?.[0]?.type === 'text') r.content[0].text = `[${profile}] ${r.content[0].text}`;
+    inputSchema: multi && perAccount ? { ...def.inputSchema, account: accountArg } : def.inputSchema,
+  }, async (args, extra) => {
+    const tags = profile ? [profile] : [];
+    let store;
+    if (multi && perAccount && args?.account) {
+      if (!ownerSub) throw new Error('Cannot use extra accounts: Acumatica did not return your user ID for the main sign-in.');
+      const a = await accounts.client(ownerSub, args.account);
+      onClient(a.client);
+      store = { client: a.client };
+      tags.push(`account: ${a.label}`);
+    }
+    const r = await (store ? als.run(store, () => fn(args, extra)) : fn(args, extra));
+    if (tags.length && r?.content?.[0]?.type === 'text') r.content[0].text = `[${tags.join(', ')}] ${r.content[0].text}`;
     return r;
   });
 
   register('whoami', {
     title: 'Who am I in Acumatica',
-    description: 'Show which Acumatica user this connector is signed in as. Time is logged under this user.',
+    description: 'Show which Acumatica user this connector is signed in as. Time is logged under this user.' +
+      (multi ? ' With account, shows that extra account instead.' : ''),
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, async () => text(user
-    ? json(profile ? { profile, ...user } : user)
-    : 'Signed in (Acumatica did not return profile details for this token).'));
+  }, async ({ account } = {}) => {
+    if (account) {
+      const row = (await accounts.list(ownerSub)).find((r) => r.account.toLowerCase() === account.toLowerCase());
+      return text(json(row || { account, note: 'not found' }));
+    }
+    return text(user
+      ? json(profile ? { profile, ...user } : user)
+      : 'Signed in (Acumatica did not return profile details for this token).');
+  });
+
+  // ---------- extra accounts ----------
+  const needOwner = () => {
+    if (!multi) throw new Error(accounts?.notEnabled?.() || 'Extra accounts are not set up on this server.');
+    if (!ownerSub) throw new Error('Cannot manage extra accounts: Acumatica did not return your user ID for the main sign-in.');
+  };
+
+  register('add_account', {
+    title: 'Add another Acumatica account',
+    description: 'Add another person\'s Acumatica account to this connector under a name the user chooses, so time can be logged for them with account: "<name>". ' +
+      'Returns a sign-in link: give it to the user as a clickable link and tell them to open it and sign in as that person (the sign-in page is always shown). Links work for 15 minutes. ' +
+      'Adding a name that already exists replaces its sign-in.',
+    inputSchema: { name: z.string().describe('Name for the account, letters, digits and - only, e.g. "Team-B"') },
+  }, async ({ name }) => {
+    needOwner();
+    if (!ACCOUNT_NAME.test(name)) throw new Error('Use only letters, digits and - in the account name (up to 32 characters).');
+    return text(`Open this link and sign in as the person for "${name}" (it works for 15 minutes):\n${accounts.link(ownerSub, name)}\n\nAfter the page says the account was added, use account: "${name}" in requests.`);
+  }, { perAccount: false });
+
+  register('list_accounts', {
+    title: 'List added accounts',
+    description: 'List the extra Acumatica accounts added to this connector, with the Acumatica user each one signs in as.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, async () => {
+    needOwner();
+    const rows = await accounts.list(ownerSub);
+    return text(rows.length ? json(rows) : 'No extra accounts yet. Add one with add_account.');
+  }, { perAccount: false });
+
+  register('remove_account', {
+    title: 'Remove an added account',
+    description: 'Remove an extra account from this connector and end its stored sign-in. Its logged time stays in Acumatica.',
+    inputSchema: { name: z.string().describe('Account name, as shown by list_accounts') },
+    annotations: { destructiveHint: true },
+  }, async ({ name }) => {
+    needOwner();
+    if (!ACCOUNT_NAME.test(name)) throw new Error(`There is no account named "${name}".`);
+    return text(await accounts.remove(ownerSub, name) ? `Account "${name}" removed.` : `There is no account named "${name}".`);
+  }, { perAccount: false });
 
   register('search_cases', {
     title: 'Search support cases',
