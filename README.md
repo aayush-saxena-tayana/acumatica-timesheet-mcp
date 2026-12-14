@@ -188,7 +188,7 @@ All settings are environment variables. See [`.env.example`](.env.example).
 | `PORT` | | `3000` | Listen port |
 | `DEFAULT_TIMEZONE` | | `Asia/Kolkata` | Zone for dates given without an offset |
 | `DEFAULT_PROJECT` | | `X` | Project for non-project time (Acumatica's Non-Project Code) |
-| `DEFAULT_ACTIVITY_TYPE` | | *(Acumatica default)* | Activity type code for logged time |
+| `DEFAULT_ACTIVITY_TYPE` | | *(Acumatica default)* | Activity type **code** for logged time, e.g. `W` for a type named "Time Sheet". The API uses the code, not the name: see *Activity Types (CR102000)* |
 | `OAUTH_SCOPES` | | `openid api offline_access` | Scopes requested from Acumatica |
 
 ## Local development

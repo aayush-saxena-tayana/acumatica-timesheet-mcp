@@ -147,7 +147,9 @@ export function registerTools(server, acu, user) {
       billable_minutes: z.number().int().min(0).max(1440).optional().describe('Billable minutes if different from minutes'),
       project: z.string().optional().describe(`Project ID. Default "${config.defaultProject}" (non-project)`),
       project_task: z.string().optional().describe('Project task ID, when a project is given'),
-      activity_type: z.string().optional().describe('Activity type code, if your company uses a specific one'),
+      activity_type: z.string().optional().describe(config.defaultActivityType
+        ? `Activity type code. Leave empty to use the company default "${config.defaultActivityType}"; only set it when the user asks for a different type`
+        : 'Activity type code, if your company uses a specific one'),
       complete: z.boolean().default(false).describe('Mark the activity Completed (ready for the time card). Completed entries are locked and cannot be edited or deleted'),
     },
   }, async (a) => {
