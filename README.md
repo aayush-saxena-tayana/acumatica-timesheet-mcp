@@ -99,48 +99,23 @@ Save, then note the **Client ID** and add `@<tenant login name>` to the end, for
 
 ### 2. Deploy to Azure Container Apps
 
-Requires the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) and a
-subscription. No local Docker needed: Azure builds the image from the `Dockerfile`.
+The image is built by GitHub Actions (`.github/workflows/build-image.yml`) on every push to
+`main` and published privately to **GitHub Container Registry**:
+`ghcr.io/<owner>/acumatica-timesheet-mcp:latest`. Azure Container Apps pulls it from there,
+so no Azure Container Registry is needed.
+
+Recommended settings: **East US 2** (or any region), **0.25 vCPU / 0.5 GiB**, **min replicas 0**
+(scale to zero), **max replicas 1**, external HTTPS ingress on **target port 3000**.
+That's about **$0/month** for light use within the Container Apps free grant.
+
+👉 **Step-by-step portal and CLI instructions: [DEPLOY.md](DEPLOY.md)**
+
+Afterwards, check:
 
 ```powershell
-az login
-az extension add --name containerapp --upgrade
-az provider register --namespace Microsoft.App
-az provider register --namespace Microsoft.OperationalInsights
-
-# from the repository folder
-az containerapp up `
-  --name acumatica-timesheet-mcp `
-  --resource-group rg-acumatica-timesheet-mcp `
-  --location centralindia `
-  --source . `
-  --ingress external --target-port 3000 `
-  --env-vars ACUMATICA_URL=https://acumatica.example.com ACUMATICA_ENDPOINT=Default/25.200.001 DEFAULT_TIMEZONE=Asia/Kolkata DEFAULT_PROJECT=X PUBLIC_URL=https://placeholder
+curl.exe https://<app-url>/healthz                               # {"ok":true}
+curl.exe https://<app-url>/.well-known/oauth-protected-resource  # JSON metadata
 ```
-
-Get the public address, then set `PUBLIC_URL` to it:
-
-```powershell
-$fqdn = az containerapp show -n acumatica-timesheet-mcp -g rg-acumatica-timesheet-mcp --query properties.configuration.ingress.fqdn -o tsv
-az containerapp update -n acumatica-timesheet-mcp -g rg-acumatica-timesheet-mcp --set-env-vars PUBLIC_URL=https://$fqdn
-"MCP URL: https://$fqdn/mcp"
-```
-
-Check that it's up:
-
-```powershell
-curl.exe https://$fqdn/healthz                               # {"ok":true}
-curl.exe https://$fqdn/.well-known/oauth-protected-resource  # JSON metadata
-```
-
-**Scaling:** by default the app scales to zero when idle, which is cheapest, but the first
-request after a quiet period takes a few seconds. To keep one instance warm:
-`az containerapp update -n acumatica-timesheet-mcp -g rg-acumatica-timesheet-mcp --min-replicas 1`
-
-**Updating:** pull the latest code and run the same `az containerapp up` command again.
-
-**Custom domain (optional):** `az containerapp hostname add` / `bind` with a managed
-certificate. Then update `PUBLIC_URL` and the connector URL in Claude.
 
 ### 3. Add the connector in Claude
 
