@@ -231,14 +231,29 @@ export function registerTools(server, acu, user) {
 
   server.registerTool('delete_case_time', {
     title: 'Delete a time entry',
-    description: 'Delete a time entry (activity) from a case. Only possible while its status is Open (not Completed).',
+    description: 'Remove a time entry (activity) from a case. Only possible while its status is Open (not Completed). If the user\'s Acumatica role may not delete activities, the entry is set to Canceled instead, which keeps it off the time card.',
     inputSchema: { activity_id: z.string().regex(GUID, "Expected an activity_id like 34120cd4-dcf7-f111-85b9-6045bdaac96c") },
     annotations: { destructiveHint: true },
   }, async ({ activity_id }) => {
-    await acu().del(`Activity/${activity_id}`).catch((e) => {
-      if (/Delete button is disabled/i.test(e.message)) throw new Error('This entry is Completed, and Acumatica does not allow deleting completed time entries. Ask your manager to correct it in Acumatica.');
-      throw e;
-    });
-    return text(`Activity ${activity_id} deleted.`);
+    const client = acu();
+    try {
+      await client.del(`Activity/${activity_id}`);
+      return text(`Activity ${activity_id} deleted.`);
+    } catch (e) {
+      if (!/Delete button is disabled/i.test(e.message)) throw e;
+    }
+    // Acumatica hides Delete both for Completed entries and for roles without delete rights.
+    const current = await notFoundAs(client.get(`Activity/${activity_id}`), `No activity ${activity_id}.`);
+    const status = String(val(current.Status) || '');
+    if (/complet|released|approved/i.test(status)) {
+      throw new Error(`This entry is ${status}, and Acumatica does not allow deleting or changing it. Ask your manager to correct it in Acumatica.`);
+    }
+    if (/cancel/i.test(status)) return text(`Activity ${activity_id} is already Canceled; it does not count on the time card.`);
+    const saved = await client.put('Activity', { NoteID: { value: activity_id }, Status: { value: 'Canceled' } });
+    const now = String(val(saved.Status) || '');
+    if (!/cancel/i.test(now)) {
+      throw new Error(`Your Acumatica role is not allowed to delete activities, and setting it to Canceled did not take (status is still ${now || status}). Ask an Acumatica admin to remove it.`);
+    }
+    return text(`Your Acumatica role is not allowed to delete activities, so activity ${activity_id} was set to Canceled instead. Canceled entries do not count on the time card.`);
   });
 }
