@@ -114,6 +114,10 @@ and secret, or a separate `ChatGPT Timesheet` Connected Application. Copy the ca
 shows (`https://chatgpt.com/connector/oauth/<id>`) into the Connected Application's **Redirect URIs**,
 then **Connect**. Details: [README → Add it in ChatGPT](README.md#4-add-it-in-chatgpt).
 
+**Several people on one account:** add the connector again with URL `https://<app-url>/mcp/<any-label>`
+(letters, digits, `-`, `_`) and sign in as the other person. See
+[README → More than one person](README.md#more-than-one-person-on-one-claude-or-chatgpt-account).
+
 ---
 
 ## Updating to a new version

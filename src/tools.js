@@ -88,15 +88,28 @@ async function notFoundAs(promise, message) {
  * @param {() => import('./acumatica.js').AcumaticaClient} acu  client acting as the signed-in user
  * @param {object|null} user  userinfo claims, when available
  */
-export function registerTools(server, acu, user) {
-  server.registerTool('whoami', {
+export function registerTools(server, acu, user, profile) {
+  // With a profile label (connector URL /mcp/<label>) every tool says which profile it acts for,
+  // and every answer starts with [label], so two connectors on one account are never mixed up.
+  const register = (name, def, fn) => server.registerTool(name, {
+    ...def,
+    description: profile ? `${def.description} (Profile "${profile}": acts as the Acumatica user signed in to this connector.)` : def.description,
+  }, async (...args) => {
+    const r = await fn(...args);
+    if (profile && r?.content?.[0]?.type === 'text') r.content[0].text = `[${profile}] ${r.content[0].text}`;
+    return r;
+  });
+
+  register('whoami', {
     title: 'Who am I in Acumatica',
     description: 'Show which Acumatica user this connector is signed in as. Time is logged under this user.',
     inputSchema: {},
     annotations: { readOnlyHint: true },
-  }, async () => text(user ? json(user) : 'Signed in (Acumatica did not return profile details for this token).'));
+  }, async () => text(user
+    ? json(profile ? { profile, ...user } : user)
+    : 'Signed in (Acumatica did not return profile details for this token).'));
 
-  server.registerTool('search_cases', {
+  register('search_cases', {
     title: 'Search support cases',
     description: 'Find Acumatica support cases by text in the subject, by owner name, or list recent open cases.',
     inputSchema: {
@@ -122,7 +135,7 @@ export function registerTools(server, acu, user) {
     return text(rows.length ? json(rows.map(caseSummary)) : 'No cases match.');
   });
 
-  server.registerTool('get_case', {
+  register('get_case', {
     title: 'Get a case',
     description: 'Get one Acumatica support case with its details.',
     inputSchema: { case_id: z.string().describe('Case ID, e.g. 000160') },
@@ -133,7 +146,7 @@ export function registerTools(server, acu, user) {
       contact: val(c.ContactDisplayName), date_reported: showDate(val(c.DateReported)), billable: val(c.Billable) }));
   });
 
-  server.registerTool('log_case_time', {
+  register('log_case_time', {
     title: 'Log time on a case',
     description: 'Record time spent on a support case, under the signed-in user. It appears on the case\'s Activities and in the user\'s time card. ' +
       `Dates without a time zone are read as ${config.defaultTimeZone}.`,
@@ -185,7 +198,7 @@ export function registerTools(server, acu, user) {
     return text(`Logged ${hhmm(a.minutes)} on case ${a.case_id} (${subject}).\n${json(out)}`);
   });
 
-  server.registerTool('list_case_time', {
+  register('list_case_time', {
     title: 'List time on a case',
     description: 'List the activities with time logged on a support case.',
     inputSchema: { case_id: z.string().describe('Case ID, e.g. 000160') },
@@ -198,7 +211,7 @@ export function registerTools(server, acu, user) {
     return text(timed.length ? json(timed) : `No time logged on case ${case_id}.`);
   });
 
-  server.registerTool('update_case_time', {
+  register('update_case_time', {
     title: 'Change a time entry',
     description: 'Change the minutes, summary or date of a time entry logged on a case (only while it is still open).',
     inputSchema: {
@@ -220,7 +233,7 @@ export function registerTools(server, acu, user) {
     return text(`Updated.\n${json(activitySummary(saved))}`);
   });
 
-  server.registerTool('complete_case_time', {
+  register('complete_case_time', {
     title: 'Complete a time entry',
     description: 'Mark a time entry Completed so it is ready for the time card. This locks it: a completed entry can no longer be changed or deleted, so confirm with the user first.',
     inputSchema: { activity_id: z.string().regex(GUID, "Expected an activity_id like 34120cd4-dcf7-f111-85b9-6045bdaac96c") },
@@ -229,7 +242,7 @@ export function registerTools(server, acu, user) {
     return text(`Activity ${activity_id} marked Completed.`);
   });
 
-  server.registerTool('delete_case_time', {
+  register('delete_case_time', {
     title: 'Delete a time entry',
     description: 'Remove a time entry (activity) from a case. Only possible while its status is Open (not Completed). Some Acumatica roles may not delete activities at all; then nothing is changed and the user is told so.',
     inputSchema: { activity_id: z.string().regex(GUID, "Expected an activity_id like 34120cd4-dcf7-f111-85b9-6045bdaac96c") },

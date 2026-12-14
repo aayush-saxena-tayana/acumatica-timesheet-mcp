@@ -25,6 +25,7 @@ Works with any MCP client that supports remote servers over Streamable HTTP with
   - [2. Deploy to Azure Container Apps](#2-deploy-to-azure-container-apps)
   - [3. Add the connector in Claude](#3-add-the-connector-in-claude)
   - [4. Add it in ChatGPT](#4-add-it-in-chatgpt)
+  - [More than one person on one Claude or ChatGPT account](#more-than-one-person-on-one-claude-or-chatgpt-account)
   - [OpenAI API (Responses) and other clients](#openai-api-responses-and-other-clients)
 - [Configuration](#configuration)
 - [Local development](#local-development)
@@ -168,6 +169,25 @@ Why the per-server callback URL? ChatGPT uses its fixed `…/connector_platform_
 only when the authorization server returns an RFC 9207 `iss` parameter. Acumatica's sign-in
 server doesn't, so this server does not advertise
 `authorization_response_iss_parameter_supported`.
+
+### More than one person on one Claude or ChatGPT account
+
+Add the connector once per person, each time with your own label at the end of the URL:
+
+| Connector name (anything)  | URL                               |
+| -------------------------- | --------------------------------- |
+| `Acumatica – Profile A`    | `https://<fqdn>/mcp/profile-a`    |
+| `Acumatica – Profile B`    | `https://<fqdn>/mcp/profile-b`    |
+
+- The label may use letters, digits, `-` and `_` (up to 32). It is only a name; the server
+  stores nothing. Time is logged under **whoever signs in** on that connector.
+- Each connector has its own sign-in. The sign-in page is always shown, so pick the right
+  account for each one. Check with *"whoami on Acumatica – Profile B"*.
+- Every answer starts with `[label]`, and the tools say which profile they act for. Name the
+  connector in your request: *"Using Acumatica – Profile B, log 2h on case 030774 …"*.
+- ChatGPT gives every connector its own callback URL. Add each one to the Connected
+  Application's **Redirect URIs**.
+- Plain `/mcp` still works as before.
 
 ### OpenAI API (Responses) and other clients
 

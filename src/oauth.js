@@ -10,17 +10,23 @@ import { config, acuIdentity } from './config.js';
 
 const SCOPES = config.scopes.split(/\s+/).filter(Boolean);
 
-export function protectedResourceMetadataUrl() {
-  return `${config.publicUrl}/.well-known/oauth-protected-resource`;
+// A profile is a free label in the connector URL (/mcp/<label>), so one Claude or ChatGPT account
+// can add the connector once per person. Each URL is its own connector with its own sign-in.
+export const PROFILE = /^[A-Za-z0-9_-]{1,32}$/;
+
+export function protectedResourceMetadataUrl(profile) {
+  return `${config.publicUrl}/.well-known/oauth-protected-resource${profile ? `/mcp/${profile}` : ''}`;
 }
 
-function resourceMetadata(_req, res) {
+function resourceMetadata(req, res) {
+  const profile = req.params.profile;
+  if (profile !== undefined && !PROFILE.test(profile)) return res.status(404).json({ error: 'not_found' });
   res.json({
-    resource: `${config.publicUrl}/mcp`,
+    resource: `${config.publicUrl}/mcp${profile ? `/${profile}` : ''}`,
     authorization_servers: [config.publicUrl],
     scopes_supported: SCOPES,
     bearer_methods_supported: ['header'],
-    resource_name: 'Acumatica Timesheet',
+    resource_name: profile ? `Acumatica Timesheet (${profile})` : 'Acumatica Timesheet',
   });
 }
 
@@ -59,9 +65,12 @@ async function forwardForm(req, res, target, { forceScope = false } = {}) {
 
 export function oauthRouter() {
   const r = express.Router();
-  r.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'], resourceMetadata);
+  r.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp',
+         '/.well-known/oauth-protected-resource/mcp/:profile'], resourceMetadata);
   r.get(['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/mcp',
-         '/.well-known/openid-configuration', '/.well-known/openid-configuration/mcp'], authServerMetadata);
+         '/.well-known/oauth-authorization-server/mcp/:profile',
+         '/.well-known/openid-configuration', '/.well-known/openid-configuration/mcp',
+         '/.well-known/openid-configuration/mcp/:profile'], authServerMetadata);
 
   // Send the browser to Acumatica's sign-in page with the same request.
   r.get('/authorize', (req, res) => {
@@ -71,6 +80,9 @@ export function oauthRouter() {
       url.searchParams.set(k, String(v));
     }
     url.searchParams.set('scope', config.scopes); // always ask for API + refresh token
+    // Always show the sign-in page, so connecting a second profile does not silently reuse
+    // the Acumatica browser session of the person who signed in first.
+    if (!url.searchParams.has('prompt')) url.searchParams.set('prompt', 'login');
     res.redirect(302, url.toString());
   });
 
