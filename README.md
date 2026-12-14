@@ -100,8 +100,8 @@ Save, then note the **Client ID** and add `@<tenant login name>` to the end, for
 ### 2. Deploy to Azure Container Apps
 
 The image is built by GitHub Actions (`.github/workflows/build-image.yml`) on every push to
-`main` and published privately to **GitHub Container Registry**:
-`ghcr.io/<owner>/acumatica-timesheet-mcp:latest`. Azure Container Apps pulls it from there,
+`main` and published (public) to **GitHub Container Registry**:
+`ghcr.io/aayush-saxena-tayana/acumatica-timesheet-mcp:latest`. Azure Container Apps pulls it from there,
 so no Azure Container Registry is needed.
 
 Recommended settings: **East US 2** (or any region), **0.25 vCPU / 0.5 GiB**, **min replicas 0**

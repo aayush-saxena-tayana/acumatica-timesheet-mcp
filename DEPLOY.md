@@ -1,41 +1,24 @@
 # Manual deployment: Azure Container Apps + GitHub Container Registry
 
-Setup: **scale to zero**, **0.25 vCPU / 0.5 GiB**, image in **GitHub Container Registry
-(private)**, no Azure Container Registry. Expected cost: about **$0/month** for light use,
+Setup: **scale to zero**, **0.25 vCPU / 0.5 GiB**, public image from **GitHub Container
+Registry**, no Azure Container Registry. Expected cost: about **$0/month** for light use,
 which stays inside the Container Apps monthly free grant. The first request after an idle
 period takes about 5–10 s while the app starts.
 
+Image (public, rebuilt on every push to `main`):
+
+```
+ghcr.io/aayush-saxena-tayana/acumatica-timesheet-mcp:latest
+```
+
 You need:
 - Owner or Contributor rights on an Azure subscription (to create a resource group)
-- The GitHub account that owns this repo
 - The Acumatica **Connected Application** Client ID and secret ([README step 1](README.md#1-connected-application-in-acumatica)).
   These go into Claude, not Azure.
 
 ---
 
-## Step 1: Check the image was built
-
-Every push to `main` runs **Actions → Build image**, which publishes:
-
-```
-ghcr.io/<github-owner>/acumatica-timesheet-mcp:latest
-```
-
-On GitHub: repo → **Actions** → the latest **Build image** run should be green ✅.
-The image appears under your profile → **Packages** → `acumatica-timesheet-mcp`, and is
-**private** by default.
-
-## Step 2: Create a token so Azure can pull the private image
-
-1. GitHub → avatar → **Settings → Developer settings → Personal access tokens → Tokens (classic)**
-   → **Generate new token (classic)**.
-   Classic is required: GitHub Container Registry doesn't accept fine-grained tokens.
-2. Note: `azure-pull-acumatica-timesheet-mcp`. Expiration: pick a date, e.g. 1 year, and set
-   a reminder to rotate it.
-3. Scope: tick **only `read:packages`**.
-4. **Generate** and copy the token (`ghp_…`). You'll paste it into Azure in step 3.
-
-## Step 3: Create the Container App (Azure portal)
+## Step 1: Create the Container App (Azure portal)
 
 Open <https://portal.azure.com> → search **Container Apps** → **+ Create → Container App**.
 
@@ -60,11 +43,9 @@ In the environment's **Monitoring** tab, Log Analytics is fine (tiny volume). Ch
 | Use quickstart image | **unticked** |
 | Name | `acumatica-timesheet-mcp` |
 | Image source | **Docker Hub or other registries** |
-| Image type | **Private** |
+| Image type | **Public** |
 | Registry login server | `ghcr.io` |
-| Registry user name | your GitHub username |
-| Registry password | the `ghp_…` token from step 2 |
-| Image and tag | `<github-owner>/acumatica-timesheet-mcp:latest` |
+| Image and tag | `aayush-saxena-tayana/acumatica-timesheet-mcp:latest` |
 | CPU and Memory | **0.25 CPU cores, 0.5 Gi memory** |
 
 **Environment variables** (add each; *Source = Manual entry*):
@@ -75,7 +56,7 @@ In the environment's **Monitoring** tab, Log Analytics is fine (tiny volume). Ch
 | `ACUMATICA_ENDPOINT` | `Default/25.200.001` |
 | `DEFAULT_TIMEZONE` | `Asia/Kolkata` |
 | `DEFAULT_PROJECT` | `X` |
-| `PUBLIC_URL` | `https://placeholder`. You'll fix this in step 4 once Azure gives you the address |
+| `PUBLIC_URL` | `https://placeholder`. You'll fix this in step 2 once Azure gives you the address |
 
 ### Ingress tab
 
@@ -91,7 +72,7 @@ In the environment's **Monitoring** tab, Log Analytics is fine (tiny volume). Ch
 
 **Review + create → Create.** It takes 2–5 minutes.
 
-## Step 4: Set PUBLIC_URL to the real address
+## Step 2: Set PUBLIC_URL to the real address
 
 1. Open the new Container App → **Overview** → copy **Application Url**,
    e.g. `https://acumatica-timesheet-mcp.<random>.eastus2.azurecontainerapps.io`.
@@ -99,7 +80,7 @@ In the environment's **Monitoring** tab, Log Analytics is fine (tiny volume). Ch
    → set `PUBLIC_URL` to that URL (**no** `/mcp`, **no** trailing `/`) → **Save → Create**.
    This creates a new revision.
 
-## Step 5: Scale to zero
+## Step 3: Scale to zero
 
 **Application → Scale** (or *Scale and replicas*) → **Edit and deploy**:
 
@@ -110,15 +91,15 @@ In the environment's **Monitoring** tab, Log Analytics is fine (tiny volume). Ch
 
 Leave the default HTTP scale rule → **Create**.
 
-## Step 6: Check it
+## Step 4: Check it
 
 Open these in a browser (the first one can take a few seconds while it wakes up):
 
 - `https://<app-url>/healthz` → `{"ok":true}`
 - `https://<app-url>/.well-known/oauth-protected-resource` → JSON whose `resource` is
-  `https://<app-url>/mcp`. If it still shows `https://placeholder`, step 4 hasn't taken effect yet.
+  `https://<app-url>/mcp`. If it still shows `https://placeholder`, step 2 hasn't taken effect yet.
 
-## Step 7: Add the Connected Application redirect URIs and the Claude connector
+## Step 5: Add the Connected Application redirect URIs and the Claude connector
 
 1. On Acumatica **SM303010**, add these redirect URIs to the Connected Application:
    `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`
@@ -131,16 +112,11 @@ Open these in a browser (the first one can take a few seconds while it wakes up)
 
 ## Updating to a new version
 
-1. Push to `main`. **Build image** publishes a new `:latest`.
+1. Push to `main`. **Actions → Build image** publishes a new `:latest`.
 2. Portal → Container App → **Application → Revisions and replicas** → **Create new revision** → **Create**.
    A new revision pulls the latest image.
 
-For a fixed version, use the `sha-xxxxxxx` tag from the Packages page instead of `latest`.
-
-## Rotating the GitHub token
-
-Generate a new classic token (`read:packages`) → Container App → **Settings → Registries** →
-edit `ghcr.io` → paste the new password → **Save**, then create a new revision.
+For a fixed version, use the `sha-xxxxxxx` tag from the repo's **Packages** page instead of `latest`.
 
 ## Command-line alternative
 
@@ -148,7 +124,6 @@ The same deployment with the Azure CLI, run in PowerShell:
 
 ```powershell
 $rg = 'rg-acumatica-timesheet-mcp'; $app = 'acumatica-timesheet-mcp'; $env_ = 'cae-acumatica-timesheet'
-$gh = '<github-owner>'; $pat = Read-Host 'GitHub token (read:packages)'
 
 az login
 az extension add --name containerapp --upgrade
@@ -158,8 +133,7 @@ az group create -n $rg -l eastus2
 az containerapp env create -n $env_ -g $rg -l eastus2
 
 az containerapp create -n $app -g $rg --environment $env_ `
-  --image "ghcr.io/$gh/acumatica-timesheet-mcp:latest" `
-  --registry-server ghcr.io --registry-username $gh --registry-password $pat `
+  --image ghcr.io/aayush-saxena-tayana/acumatica-timesheet-mcp:latest `
   --cpu 0.25 --memory 0.5Gi --min-replicas 0 --max-replicas 1 `
   --ingress external --target-port 3000 `
   --env-vars ACUMATICA_URL=https://acumatica.example.com ACUMATICA_ENDPOINT=Default/25.200.001 DEFAULT_TIMEZONE=Asia/Kolkata DEFAULT_PROJECT=X PUBLIC_URL=https://placeholder
@@ -176,5 +150,4 @@ az containerapp update -n $app -g $rg --set-env-vars PUBLIC_URL=https://$fqdn
   with any other container apps in the same subscription.
 - With min replicas = 0 you pay only while the app is running. Keeping one warm replica
   (min replicas = 1) costs roughly $4–6/month.
-- GitHub Container Registry storage for this ~60 MB image is covered by GitHub's free
-  package storage for private repos.
+- The image is public on GitHub Container Registry, so storing and pulling it is free.
