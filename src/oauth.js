@@ -17,6 +17,7 @@
 import express from 'express';
 import { config, acuIdentity } from './config.js';
 import { seal, unseal, s256, randomToken } from './seal.js';
+import { page } from './ui.js';
 
 const SCOPES = config.scopes.split(/\s+/).filter(Boolean);
 const CALLBACK = '/oauth/callback';
@@ -79,10 +80,39 @@ export function redirectAllowed(uri) {
   return config.extraRedirects.some((p) => (p.endsWith('*') ? uri.startsWith(p.slice(0, -1)) : uri === p));
 }
 
-function errorPage(res, status, title, msg) {
-  res.status(status).type('html').send(
-    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>` +
-    `<body style="font:16px system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h2>${title}</h2><p>${msg}</p></body>`);
+function errorPage(res, status, title, message, extra = {}) {
+  page(res, { status, kind: 'error', title, message, ...extra });
+}
+
+// ---------- is the Connected Application set up for this server? ----------
+// Galaxy answers a bad client ID or a missing redirect URI with a bare "unauthorized_client"
+// page. Ask it first (a plain request, no sign-in happens), and explain the fix on our own page.
+const preflight = { ok: null, at: 0 };
+export async function acumaticaAccepts(authorizeUrl) {
+  if (preflight.ok !== null && Date.now() - preflight.at < (preflight.ok ? 10 * 60000 : 30000)) return preflight.ok;
+  try {
+    const r = await fetch(authorizeUrl, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    const loc = r.headers.get('location') || '';
+    const ok = !(r.status >= 400 || /\/identity\/(ui\/)?error/i.test(loc));
+    Object.assign(preflight, { ok, at: Date.now() });
+    if (!ok) console.error('Acumatica refused the sign-in request (unauthorized_client): check the client ID and redirect URI', `${config.publicUrl}${CALLBACK}`);
+    return ok;
+  } catch {
+    return true; // cannot tell (Acumatica slow or unreachable): let the browser try
+  }
+}
+
+export function notSetUpPage(res) {
+  errorPage(res, 503, 'Sign-in isn\'t set up yet',
+    'Acumatica did not accept this connector\'s sign-in request. Nothing is wrong with your account: an Acumatica administrator needs to finish the setup.', {
+      steps: [
+        'Open Connected Applications (SM303010) and the application whose Client ID is on the server (OAUTH_CLIENT_ID).',
+        'On the Redirect URIs tab, add the address below and save.',
+        'Come back and click Connect again.',
+      ],
+      code: `${config.publicUrl}${CALLBACK}`,
+      note: 'If the address is already there, the Client ID or secret on the server may be wrong (the Client ID must end with @ and the tenant name).',
+    });
 }
 
 function backToApp(res, redirectUri, params) {
@@ -162,7 +192,7 @@ export function oauthRouter() {
   });
 
   // ----- authorize -----
-  r.get('/authorize', (req, res) => {
+  r.get('/authorize', async (req, res) => {
     if (!brokerMode()) {
       // Pass-through: send the browser to Acumatica's sign-in page with the same request.
       const url = new URL(`${acuIdentity}/connect/authorize`);
@@ -181,10 +211,10 @@ export function oauthRouter() {
     // Never redirect to an address we have not checked: show errors on our own page instead.
     let registered = null;
     if (clientId.startsWith('mcp-')) registered = unseal('client', clientId.slice(4));
-    else if (clientId !== config.clientId) return errorPage(res, 400, 'Unknown app', 'This app is not registered with the connector. Remove the connector and add it again.');
-    if (clientId.startsWith('mcp-') && !registered) return errorPage(res, 400, 'Unknown app', 'This app registration is not valid. Remove the connector and add it again.');
+    else if (clientId !== config.clientId) return errorPage(res, 400, 'This app isn\'t registered', 'The app that opened this page is not registered with the connector.', { steps: ['Remove the Acumatica connector in Claude or ChatGPT.', 'Add it again with just the URL, and click Connect.'] });
+    if (clientId.startsWith('mcp-') && !registered) return errorPage(res, 400, 'This app isn\'t registered', 'The app registration is not valid, for example after a server change.', { steps: ['Remove the Acumatica connector in Claude or ChatGPT.', 'Add it again with just the URL, and click Connect.'] });
     if (!redirectAllowed(redirectUri) || (registered && !registered.r.includes(redirectUri))) {
-      return errorPage(res, 400, 'Callback address not allowed', 'This connector only returns sign-ins to Claude, ChatGPT or local tools.');
+      return errorPage(res, 400, 'This app can\'t use the connector', 'For safety, sign-ins are only handed back to Claude, ChatGPT and local tools. An administrator can allow another app with REDIRECT_URIS on the server.');
     }
     if (q.response_type !== 'code') return backToApp(res, redirectUri, { error: 'unsupported_response_type', state: q.state });
     if (!q.code_challenge || (q.code_challenge_method || 'plain') !== 'S256') {
@@ -193,6 +223,7 @@ export function oauthRouter() {
 
     const verifier = randomToken();
     const url = new URL(`${acuIdentity}/connect/authorize`);
+    const go = async () => (await acumaticaAccepts(url.toString())) ? res.redirect(302, url.toString()) : notSetUpPage(res);
     url.search = new URLSearchParams({
       client_id: config.clientId,
       response_type: 'code',
@@ -206,7 +237,7 @@ export function oauthRouter() {
         v: verifier, e: Date.now() + SIGNIN_MINUTES * 60000,
       }),
     }).toString();
-    res.redirect(302, url.toString());
+    return go();
   });
 
   // ----- Acumatica sends the browser back here (broker mode) -----
@@ -214,7 +245,7 @@ export function oauthRouter() {
     if (!brokerMode()) return res.status(404).send('Not found');
     const st = unseal('signin', req.query.state);
     if (!st) return next(); // not a connector sign-in: maybe an add-account sign-in (accounts.js)
-    if (st.e < Date.now()) return errorPage(res, 400, 'Sign-in took too long', 'Go back to Claude or ChatGPT and click Connect again.');
+    if (st.e < Date.now()) return errorPage(res, 400, 'Sign-in took too long', `The sign-in has to be finished within ${SIGNIN_MINUTES} minutes.`, { steps: ['Go back to Claude or ChatGPT.', 'Click Connect again.'] });
     if (req.query.error) {
       return backToApp(res, st.r, { error: String(req.query.error), error_description: req.query.error_description, state: st.s });
     }

@@ -12,6 +12,7 @@ import express from 'express';
 import { config, acuIdentity } from './config.js';
 import { AcumaticaClient } from './acumatica.js';
 import { sha, b64u, seal as sealFor, unseal as unsealFor } from './seal.js';
+import { page as uiPage } from './ui.js';
 
 export const ACCOUNT_NAME = /^[A-Za-z0-9-]{1,32}$/; // Key Vault secret names allow letters, digits and -
 const CALLBACK = '/oauth/callback'; // shared with the connector sign-in (oauth.js hands over)
@@ -194,9 +195,7 @@ export class Accounts {
   router() {
     const r = express.Router();
     r.get(CALLBACK, async (req, res) => {
-      const page = (title, msg, status = 200) => res.status(status).type('html').send(
-        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>` +
-        `<body style="font:16px system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h2>${title}</h2><p>${msg}</p></body>`);
+      const page = (title, message, status = 200) => uiPage(res, { status, kind: status < 300 ? 'ok' : 'error', title, message });
       if (!this.enabled) return page('Not available', 'Extra accounts are not set up on this server.', 404);
       if (req.query.error) return page('Sign-in cancelled', 'No account was added. You can close this tab.', 400);
       const st = unseal(req.query.state);
@@ -216,7 +215,7 @@ export class Accounts {
         });
         this.tokens.set(secretName(st.o, st.l), { token: data.access_token, expires: Date.now() + (Number(data.expires_in) || 3600) * 1000, label: st.l });
         const same = user === st.o ? ' Note: this is the same Acumatica user as your main sign-in.' : '';
-        return page(`Account "${st.l}" added`, `Signed in as ${user.replace(/[<>&"]/g, '')}. You can close this tab and go back to the chat.${same}`);
+        return page(`Account "${st.l}" added`, `Signed in as ${user}. You can close this tab and go back to the chat.${same}`);
       } catch (e) {
         console.error('Add account failed:', e.message);
         return page('Not added', 'Acumatica did not accept the sign-in. Ask Claude for a new link and try again.', 400);
