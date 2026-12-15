@@ -11,13 +11,12 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { config, acuIdentity } from './config.js';
 import { AcumaticaClient } from './acumatica.js';
+import { sha, b64u, seal as sealFor, unseal as unsealFor } from './seal.js';
 
 export const ACCOUNT_NAME = /^[A-Za-z0-9-]{1,32}$/; // Key Vault secret names allow letters, digits and -
-const CALLBACK = '/accounts/callback';
+const CALLBACK = '/oauth/callback'; // shared with the connector sign-in (oauth.js hands over)
 const LINK_MINUTES = 15;
 
-const sha = (s) => crypto.createHash('sha256').update(s).digest();
-const b64u = (buf) => Buffer.from(buf).toString('base64url');
 const ownerKey = (ownerSub) => sha(`owner:${ownerSub}`).toString('hex').slice(0, 24);
 const secretName = (ownerSub, label) => `acct-${ownerKey(ownerSub)}-${label.toLowerCase()}`;
 
@@ -85,23 +84,8 @@ function makeStore() {
 }
 
 // ---------- link state: encrypted, so the server keeps nothing while someone signs in ----------
-const stateKey = () => sha(`state:${config.clientSecret}`);
-
-function seal(obj) {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', stateKey(), iv);
-  const data = Buffer.concat([c.update(JSON.stringify(obj)), c.final()]);
-  return b64u(Buffer.concat([iv, c.getAuthTag(), data]));
-}
-
-function unseal(s) {
-  try {
-    const buf = Buffer.from(String(s), 'base64url');
-    const d = crypto.createDecipheriv('aes-256-gcm', stateKey(), buf.subarray(0, 12));
-    d.setAuthTag(buf.subarray(12, 28));
-    return JSON.parse(Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString());
-  } catch { return null; }
-}
+const seal = (obj) => sealFor('state', obj);
+const unseal = (s) => unsealFor('state', s);
 
 // ---------- Acumatica token calls (as this server's Connected Application) ----------
 async function tokenRequest(params) {
@@ -216,7 +200,8 @@ export class Accounts {
       if (!this.enabled) return page('Not available', 'Extra accounts are not set up on this server.', 404);
       if (req.query.error) return page('Sign-in cancelled', 'No account was added. You can close this tab.', 400);
       const st = unseal(req.query.state);
-      if (!st || !req.query.code) return page('Link not valid', 'Ask Claude for a new add-account link.', 400);
+      if (!st) return page('Sign-in link not valid', 'Go back to Claude or ChatGPT and try again.', 400);
+      if (!req.query.code) return page('Link not valid', 'Ask Claude for a new add-account link.', 400);
       if (st.e < Date.now()) return page('Link expired', `Sign-in links work for ${LINK_MINUTES} minutes. Ask Claude for a new one.`, 400);
       try {
         const data = await tokenRequest({

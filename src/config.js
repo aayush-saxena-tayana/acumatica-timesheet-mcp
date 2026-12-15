@@ -29,6 +29,8 @@ export const config = {
   clientSecret: env.OAUTH_CLIENT_SECRET || '',
   keyVaultUrl: (env.KEYVAULT_URL || '').replace(/\/+$/, ''),
   accountStore: env.ACCOUNT_STORE || '', // "memory" = local testing only
+  // More app callback addresses allowed to receive sign-ins, comma-separated (a trailing * = prefix)
+  extraRedirects: (env.REDIRECT_URIS || '').split(',').map((s) => s.trim()).filter(Boolean),
 };
 
 export const acuIdentity = `${config.acumaticaUrl}/identity`;

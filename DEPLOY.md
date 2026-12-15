@@ -99,20 +99,23 @@ Open these in a browser (the first one can take a few seconds while it wakes up)
 - `https://<app-url>/.well-known/oauth-protected-resource` → JSON whose `resource` is
   `https://<app-url>/mcp`. If it still shows `https://placeholder`, step 2 hasn't taken effect yet.
 
-## Step 5: Add the Connected Application redirect URIs and the Claude connector
+## Step 5: Give the server the Connected Application, then connect
 
-1. On Acumatica **SM303010**, add these redirect URIs to the Connected Application:
-   `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`
-2. In Claude: **Connectors → Add custom connector**
-   - URL: `https://<app-url>/mcp`
-   - Advanced settings → **OAuth Client ID** (`…@<tenant>`) and **OAuth Client Secret**
-3. **Connect** → sign in on Acumatica (e.g. **Active Directory**) → **Yes, Allow**.
+1. On Acumatica **SM303010**, add **one** redirect URI to the Connected Application:
+   `https://<app-url>/oauth/callback`
+2. Container App → **Security → Secrets → + Add**: key `oauth-client-secret`, value = the
+   client secret.
+3. **Application → Containers → Edit and deploy** → container → **Environment variables**, add:
+   - `OAUTH_CLIENT_ID` = the Client ID **with** `@<tenant>`
+   - `OAUTH_CLIENT_SECRET` → *Reference a secret* → `oauth-client-secret`
 
-**ChatGPT (optional, same server):** <https://chatgpt.com/plugins> → **+** → **Add custom MCP server**
-→ Server URL `https://<app-url>/mcp` → Authentication **OAuth** with the same Client ID (`…@<tenant>`)
-and secret, or a separate `ChatGPT Timesheet` Connected Application. Copy the callback URL ChatGPT
-shows (`https://chatgpt.com/connector/oauth/<id>`) into the Connected Application's **Redirect URIs**,
-then **Connect**. Details: [README → Add it in ChatGPT](README.md#4-add-it-in-chatgpt).
+   Then **Save → Create**.
+4. **Claude:** **Connectors → Add custom connector** → URL `https://<app-url>/mcp`, leave Advanced
+   settings empty → **Connect** → sign in on Acumatica (e.g. **Active Directory**) → **Yes, Allow**.
+5. **ChatGPT:** <https://chatgpt.com/plugins> → **+** → **Add custom MCP server** → Server URL
+   `https://<app-url>/mcp`, Authentication **OAuth** with client fields empty → **Connect**.
+
+Anyone in the company can now connect the same way, with just the URL.
 
 **Several accounts in one connector (optional):** see
 [README → Several accounts in one connector](README.md#several-accounts-in-one-connector) for the

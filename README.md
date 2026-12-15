@@ -59,15 +59,26 @@ employee's time card. The REST `TimeEntry` entity has no case field, so it isn't
  Claude ───────────────────────────────▶ this server ──▶ 401 + resource metadata
             (2) browser sign-in (once)
  Claude ──▶ /authorize ──302──▶ Acumatica /identity  (Active Directory / password)
-            (3) code → /token ──────────▶ Acumatica /identity/connect/token
+                                   └──302──▶ this server /oauth/callback ──302──▶ Claude
+            (3) code → /token ──────────▶ this server (checks PKCE, hands over the tokens)
                                           ◀── access token (1 h) + refresh token
             (4) every tool call, Bearer <your token>
  Claude ───────────────────────────────▶ this server ──▶ Acumatica REST API (as you)
 ```
 
-The server publishes OAuth discovery documents and passes `/authorize`, `/token` and `/revoke`
-straight through to Acumatica. It always requests `openid api offline_access`, so a refresh
-token is issued and the server can check tokens against Acumatica's `userinfo` endpoint.
+The server publishes OAuth discovery documents and **dynamic client registration**, so Claude
+and ChatGPT connect with just the URL. Nobody types a client ID or secret. Acumatica always
+returns the sign-in to the server's one `/oauth/callback`. The server exchanges the code with
+its Connected Application credentials, seals the tokens into its own short-lived, single-use
+code, and checks the app's PKCE at `/token`. Nothing is stored. Sign-ins are only returned
+to known app addresses (Claude, ChatGPT, localhost, plus `REDIRECT_URIS`).
+
+It always requests `openid api offline_access`, so a refresh token is issued and the server
+can check tokens against Acumatica's `userinfo` endpoint.
+
+Without `OAUTH_CLIENT_ID`/`OAUTH_CLIENT_SECRET` on the server, it runs in **pass-through**
+mode. It forwards `/authorize`, `/token` and `/revoke` to Acumatica unchanged, and each
+person enters the client ID and secret in their connector's settings instead.
 
 **When will I have to sign in again?** Only if the refresh token goes unused longer than the
 Connected Application's sliding lifetime, reaches its absolute lifetime, access is revoked
@@ -102,14 +113,14 @@ An Acumatica administrator opens **Connected Applications (SM303010)** and adds:
 | Flow | **Authorization Code** |
 | Refresh Tokens → Mode | **Sliding Expiration**: sliding lifetime e.g. 30 days; tick **Infinite** absolute lifetime if policy allows |
 | Secrets tab | **Add Shared Secret**, then copy the value (shown only once) |
-| Redirect URIs tab | **Claude:** `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`<br>**ChatGPT:** the callback URL ChatGPT shows for your server, `https://chatgpt.com/connector/oauth/<id>` (see [step 4](#4-add-it-in-chatgpt)) |
+| Redirect URIs tab | `https://<fqdn>/oauth/callback`, the only one needed, for Claude, ChatGPT and extra accounts.<br>Pass-through mode only: `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` and each ChatGPT connector's callback URL |
 
 Save, then note the **Client ID** and add `@<tenant login name>` to the end, for example
 `XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX@Company`. The login name is on **Tenants (SM203520)**.
 
-**One app or two?** One Connected Application can list both Claude's and ChatGPT's redirect
-URIs. Separate ones (`Claude Timesheet`, `ChatGPT Timesheet`) let you see and revoke each
-assistant's access on its own. Either works with the same server.
+Give the Client ID (with `@<tenant>`) and the secret to the **server**:
+`OAUTH_CLIENT_ID`, and `OAUTH_CLIENT_SECRET` as a Container App secret (see [DEPLOY.md](DEPLOY.md)).
+Users never need them.
 
 ### 2. Deploy to Azure Container Apps
 
@@ -140,11 +151,10 @@ Connectors → Add custom connector*. **Pro / Max:** *Settings → Connectors �
 |---|---|
 | Name | `Acumatica Timesheet` |
 | Remote MCP server URL | `https://<fqdn>/mcp` |
-| Advanced settings → OAuth Client ID | Client ID from step 1, **with** `@<tenant>` |
-| Advanced settings → OAuth Client Secret | Shared secret from step 1 |
+| Advanced settings | leave empty |
 
-Each user then goes to *Settings → Connectors → Acumatica Timesheet → **Connect***, signs in
-on the Acumatica page (e.g. **Active Directory**), and clicks **Yes, Allow**.
+Each user then clicks **Connect**, signs in on the Acumatica page (e.g. **Active Directory**) and
+clicks **Yes, Allow**. Connectors set up earlier with the client ID and secret keep working.
 
 ### 4. Add it in ChatGPT
 
@@ -156,22 +166,17 @@ Individually: <https://chatgpt.com/plugins> → **+** → **Add custom MCP serve
 |---|---|
 | Name | `Acumatica Timesheet` |
 | Connection → Server URL | `https://<fqdn>/mcp` |
-| Authentication | **OAuth**, entering the **client ID** (with `@<tenant>`) and **client secret** from step 1 |
+| Authentication | **OAuth**. Leave client ID and secret empty: ChatGPT registers itself |
 
-1. ChatGPT shows the **callback / redirect URL** for this server, of the form
-   `https://chatgpt.com/connector/oauth/<id>`. Copy it **exactly**.
-2. An Acumatica admin adds it on SM303010 → **Redirect URIs**, on the same Connected
-   Application or a separate `ChatGPT Timesheet` one.
-3. Accept the risk notice, **Create**, then **Connect** → Acumatica sign-in (**Active Directory**)
-   → **Yes, Allow**.
+Accept the risk notice, **Create**, then **Connect** → Acumatica sign-in (**Active Directory**)
+→ **Yes, Allow**. No callback URL needs adding in Acumatica.
 
 ChatGPT asks for confirmation before write tools (`log_case_time`, `update_case_time`,
 `complete_case_time`, `delete_case_time`). Read-only tools are marked as such.
 
-Why the per-server callback URL? ChatGPT uses its fixed `…/connector_platform_oauth_redirect`
-only when the authorization server returns an RFC 9207 `iss` parameter. Acumatica's sign-in
-server doesn't, so this server does not advertise
-`authorization_response_iss_parameter_supported`.
+The server adds the RFC 9207 `iss` parameter to its redirects, so ChatGPT uses its fixed
+callback. In pass-through mode it can't, so each ChatGPT connector has its own
+`https://chatgpt.com/connector/oauth/<id>` that must be added in Acumatica.
 
 ### Several accounts in one connector
 
@@ -189,7 +194,8 @@ Acumatica user ID, so other users of the same server can't see or use them.
 
 **Setup (once):**
 
-1. In the Connected Application, add the redirect URI `https://<fqdn>/accounts/callback`.
+1. The server needs `OAUTH_CLIENT_ID`/`OAUTH_CLIENT_SECRET` (step 1). Add-account sign-ins use
+   the same `/oauth/callback`.
 2. Create an Azure Key Vault (Standard, RBAC permission model). Turn on the Container App's
    system-assigned managed identity and give it **Key Vault Secrets Officer** on the vault.
 3. On the Container App, add the secret `oauth-client-secret` and set
@@ -214,8 +220,6 @@ Add the connector once per person, each time with your own label at the end of t
   account for each one. Check with *"whoami on Acumatica – Profile B"*.
 - Every answer starts with `[label]`, and the tools say which profile they act for. Name the
   connector in your request: *"Using Acumatica – Profile B, log 2h on case 030774 …"*.
-- ChatGPT gives every connector its own callback URL. Add each one to the Connected
-  Application's **Redirect URIs**.
 - Plain `/mcp` still works as before.
 
 ### OpenAI API (Responses) and other clients
@@ -239,8 +243,9 @@ All settings are environment variables. See [`.env.example`](.env.example).
 | `DEFAULT_PROJECT` | | `X` | Project for non-project time (Acumatica's Non-Project Code) |
 | `DEFAULT_ACTIVITY_TYPE` | | *(Acumatica default)* | Activity type **code** for logged time, e.g. `W` for a type named "Time Sheet". The API uses the code, not the name: see *Activity Types (CR102000)* |
 | `OAUTH_SCOPES` | | `openid api offline_access` | Scopes requested from Acumatica |
-| `OAUTH_CLIENT_ID` | for extra accounts | | Connected Application client ID (`…@<tenant>`) |
-| `OAUTH_CLIENT_SECRET` | for extra accounts | | Its secret. On Azure, reference a Container App secret |
+| `OAUTH_CLIENT_ID` | recommended | | Connected Application client ID (`…@<tenant>`). With the secret, users connect with just the URL, and extra accounts work |
+| `OAUTH_CLIENT_SECRET` | recommended | | Its secret. On Azure, reference a Container App secret |
+| `REDIRECT_URIS` | | | More app callback addresses allowed to receive sign-ins, comma-separated; a trailing `*` matches a prefix |
 | `KEYVAULT_URL` | for extra accounts | | `https://<vault>.vault.azure.net`. The app's managed identity needs *Key Vault Secrets Officer* |
 | `ACCOUNT_STORE` | | | `memory` keeps extra accounts in memory: local testing only |
 
@@ -274,11 +279,13 @@ src/
 
 ## Security
 
-- By default the server holds **no secrets**. The Connected Application's client secret lives in
-  Claude's connector settings and is sent only during token requests, which are forwarded to
-  Acumatica as-is.
-- With extra accounts turned on, the server also has the client secret (as a Container App
-  secret), and keeps each extra account's refresh token in Key Vault. Access goes through the
+- The Connected Application's client secret is held only by the server, as a Container App
+  secret. Users never see it. Sign-in codes are encrypted, expire in 5 minutes, can be used once,
+  and need the app's PKCE verifier. Sign-ins only go back to Claude, ChatGPT, localhost or
+  `REDIRECT_URIS`, never to another site.
+- In pass-through mode the server holds no secrets: the client secret lives in each connector's
+  settings.
+- With extra accounts turned on, the server keeps each extra account's refresh token in Key Vault. Access goes through the
   app's managed identity only, with no keys in config. Removing an account revokes its token at
   Acumatica. Revoke Access on SM303010 cuts it off too.
 - Access tokens are checked with Acumatica (`userinfo`, cached 5 minutes) before any tool
@@ -290,8 +297,10 @@ src/
 
 | Symptom | Cause / fix |
 |---|---|
-| Acumatica sign-in shows an error about `redirect_uri` | Add the assistant's callback URL to the Connected Application: both Claude URLs, or ChatGPT's exact `https://chatgpt.com/connector/oauth/<id>` |
-| `invalid_client` | Client ID is missing `@<tenant>`, or the secret is wrong |
+| Acumatica sign-in shows an error about `redirect_uri` | Add `https://<fqdn>/oauth/callback` to the Connected Application. In pass-through mode, add the assistant's own callback URL instead |
+| "Callback address not allowed" | The app isn't Claude, ChatGPT or a local tool. Add its callback to `REDIRECT_URIS` |
+| "Unknown app" | Remove the connector and add it again, so it registers itself |
+| `invalid_client` / "Acumatica did not accept the sign-in" | `OAUTH_CLIENT_ID` is missing `@<tenant>`, or `OAUTH_CLIENT_SECRET` is wrong |
 | `'Project' cannot be empty` | Set `DEFAULT_PROJECT` to your Non-Project Code, or pass `project` |
 | Logged time shows the wrong day or hour in Acumatica | Set the user's time zone on **User Profile (SM203010)** |
 | `The Delete button is disabled` | The entry is Completed; Acumatica locks completed entries |
