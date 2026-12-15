@@ -59,7 +59,7 @@ employee's time card. The REST `TimeEntry` entity has no case field, so it isn't
  Claude ───────────────────────────────▶ this server ──▶ 401 + resource metadata
             (2) browser sign-in (once)
  Claude ──▶ /authorize ──302──▶ Acumatica /identity  (Active Directory / password)
-                                   └──302──▶ this server /oauth/callback ──302──▶ Claude
+                                   └──302──▶ this server /accounts/callback ──302──▶ Claude
             (3) code → /token ──────────▶ this server (checks PKCE, hands over the tokens)
                                           ◀── access token (1 h) + refresh token
             (4) every tool call, Bearer <your token>
@@ -68,7 +68,7 @@ employee's time card. The REST `TimeEntry` entity has no case field, so it isn't
 
 The server publishes OAuth discovery documents and **dynamic client registration**, so Claude
 and ChatGPT connect with just the URL. Nobody types a client ID or secret. Acumatica always
-returns the sign-in to the server's one `/oauth/callback`. The server exchanges the code with
+returns the sign-in to the server's one `/accounts/callback`. The server exchanges the code with
 its Connected Application credentials, seals the tokens into its own short-lived, single-use
 code, and checks the app's PKCE at `/token`. Nothing is stored. Sign-ins are only returned
 to known app addresses (Claude, ChatGPT, localhost, plus `REDIRECT_URIS`).
@@ -113,7 +113,7 @@ An Acumatica administrator opens **Connected Applications (SM303010)** and adds:
 | Flow | **Authorization Code** |
 | Refresh Tokens → Mode | **Sliding Expiration**: sliding lifetime e.g. 30 days; tick **Infinite** absolute lifetime if policy allows |
 | Secrets tab | **Add Shared Secret**, then copy the value (shown only once) |
-| Redirect URIs tab | `https://<fqdn>/oauth/callback`, the only one needed, for Claude, ChatGPT and extra accounts.<br>Pass-through mode only: `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` and each ChatGPT connector's callback URL |
+| Redirect URIs tab | `https://<fqdn>/accounts/callback`, the only one needed, for Claude, ChatGPT and extra accounts.<br>Pass-through mode only: `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` and each ChatGPT connector's callback URL |
 
 Save, then note the **Client ID** and add `@<tenant login name>` to the end, for example
 `XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX@Company`. The login name is on **Tenants (SM203520)**.
@@ -195,7 +195,7 @@ Acumatica user ID, so other users of the same server can't see or use them.
 **Setup (once):**
 
 1. The server needs `OAUTH_CLIENT_ID`/`OAUTH_CLIENT_SECRET` (step 1). Add-account sign-ins use
-   the same `/oauth/callback`.
+   the same `/accounts/callback`.
 2. Create an Azure Key Vault (Standard, RBAC permission model). Turn on the Container App's
    system-assigned managed identity and give it **Key Vault Secrets Officer** on the vault.
 3. On the Container App, add the secret `oauth-client-secret` and set
@@ -297,7 +297,7 @@ src/
 
 | Symptom | Cause / fix |
 |---|---|
-| Acumatica sign-in shows an error about `redirect_uri` | Add `https://<fqdn>/oauth/callback` to the Connected Application. In pass-through mode, add the assistant's own callback URL instead |
+| Acumatica sign-in shows an error about `redirect_uri` | Add `https://<fqdn>/accounts/callback` to the Connected Application. In pass-through mode, add the assistant's own callback URL instead |
 | "Callback address not allowed" | The app isn't Claude, ChatGPT or a local tool. Add its callback to `REDIRECT_URIS` |
 | "Unknown app" | Remove the connector and add it again, so it registers itself |
 | `invalid_client` / "Acumatica did not accept the sign-in" | `OAUTH_CLIENT_ID` is missing `@<tenant>`, or `OAUTH_CLIENT_SECRET` is wrong |

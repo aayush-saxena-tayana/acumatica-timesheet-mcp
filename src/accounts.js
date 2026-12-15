@@ -13,9 +13,10 @@ import { config, acuIdentity } from './config.js';
 import { AcumaticaClient } from './acumatica.js';
 import { sha, b64u, seal as sealFor, unseal as unsealFor } from './seal.js';
 import { page as uiPage } from './ui.js';
+import { CALLBACK_ROUTES } from './oauth.js';
 
 export const ACCOUNT_NAME = /^[A-Za-z0-9-]{1,32}$/; // Key Vault secret names allow letters, digits and -
-const CALLBACK = '/oauth/callback'; // shared with the connector sign-in (oauth.js hands over)
+const CALLBACK = config.callbackPath; // shared with the connector sign-in (oauth.js hands over)
 const LINK_MINUTES = 15;
 
 const ownerKey = (ownerSub) => sha(`owner:${ownerSub}`).toString('hex').slice(0, 24);
@@ -194,7 +195,7 @@ export class Accounts {
   /** GET /accounts/callback: Acumatica sends the browser back here after the sign-in. */
   router() {
     const r = express.Router();
-    r.get(CALLBACK, async (req, res) => {
+    r.get(CALLBACK_ROUTES, async (req, res) => {
       const page = (title, message, status = 200) => uiPage(res, { status, kind: status < 300 ? 'ok' : 'error', title, message });
       if (!this.enabled) return page('Not available', 'Extra accounts are not set up on this server.', 404);
       if (req.query.error) return page('Sign-in cancelled', 'No account was added. You can close this tab.', 400);

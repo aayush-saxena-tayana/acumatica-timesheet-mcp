@@ -155,7 +155,7 @@ export function registerTools(server, mainAcu, user, profile, accounts, onClient
     if (!ACCOUNT_NAME.test(name)) throw new Error('Use only letters, digits and - in the account name (up to 32 characters).');
     const link = accounts.link(ownerSub, name);
     if (!(await acumaticaAccepts(link))) {
-      throw new Error(`Acumatica refused the sign-in request, so no link was made. An Acumatica administrator must add ${config.publicUrl}/oauth/callback to the Connected Application's Redirect URIs (SM303010), or the client ID/secret on the server is wrong.`);
+      throw new Error(`Acumatica refused the sign-in request, so no link was made. An Acumatica administrator must add ${config.publicUrl}${config.callbackPath} to the Connected Application's Redirect URIs (SM303010), or the client ID/secret on the server is wrong.`);
     }
     return text(`Open this link and sign in as the person for "${name}" (it works for 15 minutes):\n${link}\n\nAfter the page says the account was added, use account: "${name}" in requests.`);
   }, { perAccount: false });

@@ -102,7 +102,7 @@ Open these in a browser (the first one can take a few seconds while it wakes up)
 ## Step 5: Give the server the Connected Application, then connect
 
 1. On Acumatica **SM303010**, add **one** redirect URI to the Connected Application:
-   `https://<app-url>/oauth/callback`
+   `https://<app-url>/accounts/callback`
 2. Container App → **Security → Secrets → + Add**: key `oauth-client-secret`, value = the
    client secret.
 3. **Application → Containers → Edit and deploy** → container → **Environment variables**, add:

@@ -29,6 +29,8 @@ export const config = {
   clientSecret: env.OAUTH_CLIENT_SECRET || '',
   keyVaultUrl: (env.KEYVAULT_URL || '').replace(/\/+$/, ''),
   accountStore: env.ACCOUNT_STORE || '', // "memory" = local testing only
+  // Path Acumatica sends sign-ins back to. Must be in the Connected Application's Redirect URIs.
+  callbackPath: '/' + (env.CALLBACK_PATH || 'accounts/callback').replace(/^\/+/, ''),
   // More app callback addresses allowed to receive sign-ins, comma-separated (a trailing * = prefix)
   extraRedirects: (env.REDIRECT_URIS || '').split(',').map((s) => s.trim()).filter(Boolean),
 };

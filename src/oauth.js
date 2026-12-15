@@ -5,7 +5,7 @@
 //
 // Broker mode (OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET set): anyone can connect with just the URL.
 //  - Apps register themselves (RFC 7591 /register): no client ID or secret to type.
-//  - Acumatica always sends the browser back to this server's one /oauth/callback, so the
+//  - Acumatica always sends the browser back to this server's one callback (config.callbackPath), so the
 //    Connected Application needs only that redirect URI, whatever app or connector is used.
 //  - The server exchanges the code with Acumatica, seals the tokens into its own short-lived,
 //    single-use code for the app, and checks the app's PKCE at /token. Nothing is stored.
@@ -20,7 +20,8 @@ import { seal, unseal, s256, randomToken } from './seal.js';
 import { page } from './ui.js';
 
 const SCOPES = config.scopes.split(/\s+/).filter(Boolean);
-const CALLBACK = '/oauth/callback';
+const CALLBACK = config.callbackPath;
+export const CALLBACK_ROUTES = [...new Set([CALLBACK, '/oauth/callback', '/accounts/callback'])];
 const SIGNIN_MINUTES = 15;
 const CODE_MINUTES = 5;
 
@@ -241,7 +242,7 @@ export function oauthRouter() {
   });
 
   // ----- Acumatica sends the browser back here (broker mode) -----
-  r.get(CALLBACK, async (req, res, next) => {
+  r.get(CALLBACK_ROUTES, async (req, res, next) => {
     if (!brokerMode()) return res.status(404).send('Not found');
     const st = unseal('signin', req.query.state);
     if (!st) return next(); // not a connector sign-in: maybe an add-account sign-in (accounts.js)
