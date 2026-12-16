@@ -16,7 +16,7 @@
 // and each person enters the client ID and secret in their connector settings.
 import express from 'express';
 import { config, acuIdentity } from './config.js';
-import { seal, unseal, s256, randomToken } from './seal.js';
+import { seal, unseal, s256, randomToken, sha } from './seal.js';
 import { page } from './ui.js';
 
 const SCOPES = config.scopes.split(/\s+/).filter(Boolean);
@@ -149,6 +149,45 @@ async function forwardForm(req, res, target, { forceScope = false } = {}) {
   }
 }
 
+// ---------- refresh (broker mode) ----------
+// Acumatica's refresh tokens are single-use. If the app sends the same refresh token twice
+// (a retry, or two requests racing), the second call would fail and the app would show
+// "sign-in expired". So the answer to each refresh is kept for a short while and replayed.
+const REPLAY_MS = 10 * 60000;
+const refreshAnswers = new Map(); // sha(refresh_token) -> { exp, status, body } or a pending Promise
+async function refresh(req, res) {
+  const rt = String((req.body || {}).refresh_token || '');
+  if (!rt) return tokenError(res, 400, 'invalid_request', 'refresh_token is required.');
+  const key = sha(rt).toString('hex');
+  const now = Date.now();
+  for (const [k, v] of refreshAnswers) if (v.exp && v.exp < now) refreshAnswers.delete(k);
+  let entry = refreshAnswers.get(key);
+  if (!entry) {
+    const p = (async () => {
+      const form = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: config.clientId, client_secret: config.clientSecret });
+      try {
+        const up = await fetch(`${acuIdentity}/connect/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: form });
+        const body = await up.text();
+        let j = {}; try { j = JSON.parse(body); } catch {}
+        if (up.ok) console.log('Refresh ok:', 'expires_in', j.expires_in, 'new refresh_token', j.refresh_token ? 'yes' : 'NO');
+        else console.error('Refresh refused by Acumatica:', up.status, j.error || body.slice(0, 200), j.error_description || '');
+        return { status: up.status, type: up.headers.get('content-type') || 'application/json', body, exp: Date.now() + (up.ok ? REPLAY_MS : 5000) };
+      } catch (e) {
+        console.error('Refresh failed, cannot reach Acumatica:', e.message);
+        return { status: 502, type: 'application/json', body: JSON.stringify({ error: 'temporarily_unavailable', error_description: 'Cannot reach Acumatica' }), exp: Date.now() + 1000 };
+      }
+    })();
+    refreshAnswers.set(key, { pending: p });
+    entry = await p;
+    refreshAnswers.set(key, entry);
+  } else if (entry.pending) {
+    entry = await entry.pending;
+  } else {
+    console.log('Refresh replayed for a repeated refresh token');
+  }
+  res.status(entry.status).type(entry.type).set('Cache-Control', 'no-store').send(entry.body);
+}
+
 const tokenError = (res, status, error, description) =>
   res.status(status).set('Cache-Control', 'no-store').json({ error, error_description: description });
 
@@ -265,6 +304,7 @@ export function oauthRouter() {
         console.error('Sign-in code exchange failed:', upstream.status, t.error, t.error_description);
         return backToApp(res, st.r, { error: 'access_denied', error_description: 'Acumatica did not accept the sign-in', state: st.s });
       }
+      console.log('Sign-in ok:', 'expires_in', t.expires_in, 'refresh_token', t.refresh_token ? 'yes' : 'NO', 'scope', t.scope);
       const code = seal('code', {
         id: randomToken(12), c: st.c, r: st.r, cc: st.cc, e: Date.now() + CODE_MINUTES * 60000,
         t: { access_token: t.access_token, token_type: t.token_type || 'Bearer', expires_in: t.expires_in, refresh_token: t.refresh_token, scope: t.scope },
@@ -280,7 +320,7 @@ export function oauthRouter() {
   r.post('/token', form, (req, res) => {
     if (!brokerMode()) return forwardForm(req, res, `${acuIdentity}/connect/token`, { forceScope: true });
     const b = req.body || {};
-    if (b.grant_type === 'refresh_token') return forwardForm(req, res, `${acuIdentity}/connect/token`);
+    if (b.grant_type === 'refresh_token') return refresh(req, res);
     if (b.grant_type !== 'authorization_code') return tokenError(res, 400, 'unsupported_grant_type', 'Use authorization_code or refresh_token.');
     const c = unseal('code', b.code);
     if (!c || c.e < Date.now()) return tokenError(res, 400, 'invalid_grant', 'The sign-in code is not valid or has expired. Connect again.');
